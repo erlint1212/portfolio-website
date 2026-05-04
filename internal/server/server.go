@@ -9,6 +9,7 @@ import (
 	"github.com/erlint1212/portfolio/internal/messaging"
 	"github.com/erlint1212/portfolio/internal/routing"
 	"github.com/erlint1212/portfolio/internal/views"
+	"github.com/quic-go/quic-go/http3"
 )
 
 type Server struct {
@@ -21,6 +22,13 @@ func addGodotHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 		w.Header().Set("Cross-Origin-Embedder-Policy", "require-corp")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func altSvcMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Alt-Svc", `h3=":8443"; ma=86400`)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -71,7 +79,7 @@ func (s *Server) handlerProjects(w http.ResponseWriter, r *http.Request) {
 			Category:    "/projects/ai-translation",
 			SourceURL:   "https://github.com/erlint1212/ai-transealtion-novel-to-anki-tts",
 			Description: `A highly resilient ETL pipeline that transforms unstructured text into structured learning datasets. It features a custom <strong>VRAM Safety Bridge</strong> to seamlessly hot-swap 14B LLM and 1.7B TTS models on standard 12GB hardware, granular JSON micro-caching for immediate crash recovery, and a contextual <strong>RAG-lite injection system</strong> for translation accuracy.`,
-			Tags:        []string{"Python", "Qwen-2.5", "Ollama"},
+			Tags:        []string{"Python", "Qwen-3.5", "Ollama", "Lmstudio"},
 		},
 		{
 			Title:       "Audiobook ETL Pipeline",
@@ -109,7 +117,7 @@ func (s *Server) RegisterRoutes() http.Handler {
 
 	mux.HandleFunc("/games/color-shooter", s.handlerUserStartGame)
 
-	return gzipMiddleware(mux)
+	return altSvcMiddleware(gzipMiddleware(mux))
 }
 
 func NewServer(addr string, client *messaging.Client, pub *messaging.Publisher) *Server {
@@ -120,10 +128,29 @@ func NewServer(addr string, client *messaging.Client, pub *messaging.Publisher) 
 	}
 }
 
+func http3ServerListenAndServe(h3Server *http3.Server) {
+	log.Printf("starting HTTP/3 server on %s (UDP)", h3Server.Addr)
+
+	err := h3Server.ListenAndServeTLS("cert.perm", "key.perm")
+	if err != nil {
+		log.Printf("[WARNING] HTTP/3 server failed: %v", err)
+	}
+}
+
 func (s *Server) ListenAndServe() error {
+	routes := s.RegisterRoutes()
+
+	h3Server := &http3.Server{
+		Addr: ":8443",
+		Handler: routes,
+	}
+
 	srv := &http.Server{
 		Addr:    s.Addr,
-		Handler: s.RegisterRoutes(),
+		Handler: routes,
 	}
+
+	go func() {}
+
 	return srv.ListenAndServe()
 }
